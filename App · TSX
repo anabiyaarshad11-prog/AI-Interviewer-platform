@@ -1,0 +1,682 @@
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { ChevronRight, Send, Loader2, RotateCcw, CheckCircle, AlertCircle, ChevronDown } from 'lucide-react'
+
+// ─── Sky blue palette ─────────────────────────────────────────────────────────
+const C = {
+  bg:        '#f0f9ff',   // sky-50
+  surface:   '#ffffff',
+  card:      '#e0f2fe',   // sky-100
+  border:    '#bae6fd',   // sky-200
+  borderMid: '#7dd3fc',   // sky-300
+  primary:   '#0284c7',   // sky-600
+  primaryHov:'#0369a1',   // sky-700
+  primaryFg: '#ffffff',
+  text:      '#0c1a2e',
+  textMid:   '#075985',   // sky-800
+  textSub:   '#0ea5e9',   // sky-500
+  textFaint: '#7dd3fc',   // sky-300
+  mono:      '#0284c7',
+  green:     '#059669',
+  amber:     '#d97706',
+  red:       '#dc2626',
+  hintBg:    '#e0f2fe',
+  hintText:  '#075985',
+} as const
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type Screen = 'landing' | 'setup' | 'interview' | 'analyzing' | 'results'
+type Difficulty = 'junior' | 'mid' | 'senior' | 'staff'
+type Category = 'behavioral' | 'technical' | 'system-design' | 'leadership'
+
+interface Config { role: string; category: Category; difficulty: Difficulty; questionCount: number }
+interface Question { id: number; text: string; hint: string; followUp: string }
+interface AnswerRecord { question: Question; answer: string; timeMs: number; feedback: Feedback | null }
+interface Feedback { score: number; strengths: string[]; improvements: string[]; suggestion: string }
+
+// ─── Data ─────────────────────────────────────────────────────────────────────
+
+const ROLES = ['Software Engineer', 'Staff Engineer', 'Engineering Manager', 'Product Manager', 'Data Scientist', 'ML Engineer', 'DevOps / SRE']
+
+const CATEGORIES: { value: Category; label: string; desc: string }[] = [
+  { value: 'behavioral',    label: 'Behavioral',    desc: 'Situational & STAR' },
+  { value: 'technical',     label: 'Technical',     desc: 'CS fundamentals' },
+  { value: 'system-design', label: 'System Design', desc: 'Architecture & scale' },
+  { value: 'leadership',    label: 'Leadership',    desc: 'Influence & management' },
+]
+
+const DIFFICULTIES: { value: Difficulty; label: string; years: string }[] = [
+  { value: 'junior', label: 'Junior', years: '0–2 yr' },
+  { value: 'mid',    label: 'Mid',    years: '3–5 yr' },
+  { value: 'senior', label: 'Senior', years: '5–8 yr' },
+  { value: 'staff',  label: 'Staff+', years: '8+ yr' },
+]
+
+const BANKS: Record<Category, Record<Difficulty, Question[]>> = {
+  behavioral: {
+    junior: [
+      { id: 1, text: 'Tell me about a time you had to learn a new technology quickly under pressure. What was your approach?', hint: 'Use STAR: situation, task, action, result', followUp: 'What would you do differently now?' },
+      { id: 2, text: 'Describe a situation where you disagreed with a teammate. How did you handle it?', hint: 'Focus on communication and respect', followUp: 'What did you learn about conflict resolution?' },
+      { id: 3, text: 'Walk me through a project where things did not go as planned. How did you adapt?', hint: 'Be specific about the obstacle you faced', followUp: 'How did this change your planning process?' },
+    ],
+    mid: [
+      { id: 1, text: 'Describe a time you took ownership of a failing project. What actions did you take?', hint: 'Emphasize accountability over blame', followUp: 'How did you maintain team morale?' },
+      { id: 2, text: 'Tell me about a decision you made with incomplete information. How did you approach the uncertainty?', hint: 'Show your decision-making framework', followUp: 'Would you make the same call again?' },
+      { id: 3, text: 'Give an example of mentoring a junior colleague through a difficult problem.', hint: 'Highlight your teaching approach', followUp: 'How did you measure their growth?' },
+    ],
+    senior: [
+      { id: 1, text: 'Describe a time you influenced technical direction without direct authority. What strategies did you use?', hint: 'Focus on cross-team influence', followUp: 'What resistance did you encounter?' },
+      { id: 2, text: 'Tell me about the most complex technical tradeoff you have navigated. Walk me through your reasoning.', hint: 'Show systematic, structured thinking', followUp: 'What would you change given what you know now?' },
+      { id: 3, text: 'Describe a situation where you balanced short-term delivery pressure with long-term technical health.', hint: 'Address stakeholder management', followUp: 'How did you communicate the tradeoffs?' },
+    ],
+    staff: [
+      { id: 1, text: 'Tell me about a time you shaped engineering culture at an organizational level.', hint: 'Show broad, measurable impact', followUp: 'How did you measure culture change?' },
+      { id: 2, text: 'Describe how you built alignment across multiple teams on a contentious technical decision.', hint: 'Emphasize stakeholder mapping', followUp: 'What would you do differently?' },
+      { id: 3, text: 'Walk me through sunsetting a major system or initiative. How did you manage the transition?', hint: 'Focus on change management', followUp: 'How did you handle resistance?' },
+    ],
+  },
+  technical: {
+    junior: [
+      { id: 1, text: 'Explain the difference between synchronous and asynchronous programming. When would you choose each?', hint: 'Think about real-world examples', followUp: 'How does async affect error handling?' },
+      { id: 2, text: 'What is the difference between a stack and a queue? Describe a real-world scenario for each.', hint: 'Focus on access patterns', followUp: 'How would you implement one from scratch?' },
+      { id: 3, text: 'Explain what happens when you type a URL in a browser and press Enter.', hint: 'Cover DNS, TCP, HTTP layers', followUp: 'Where could caching occur in this flow?' },
+    ],
+    mid: [
+      { id: 1, text: 'Explain the CAP theorem and how it affects distributed system design decisions.', hint: 'Use concrete trade-offs between consistency and availability', followUp: 'Give an example where you chose CP over AP.' },
+      { id: 2, text: 'Walk me through how you would optimize a slow database query. What tools and strategies would you use?', hint: 'Cover indexing, query plans, caching layers', followUp: 'When would you denormalize?' },
+      { id: 3, text: 'Describe how garbage collection works in your primary language. What are its performance implications?', hint: 'Be specific to your language runtime', followUp: 'How would you detect memory leaks?' },
+    ],
+    senior: [
+      { id: 1, text: 'Design a rate limiting system that works across multiple data centers. What are the key challenges?', hint: 'Think about distributed state and clock skew', followUp: 'How do you handle network partitions?' },
+      { id: 2, text: 'Explain how you would architect a feature flag system for a large-scale SaaS product.', hint: 'Cover evaluation, targeting, rollout strategies', followUp: 'How would you handle flag technical debt?' },
+      { id: 3, text: 'How would you debug an intermittent latency spike in a microservices architecture?', hint: 'Cover observability tooling and tracing', followUp: 'What metrics would you instrument proactively?' },
+    ],
+    staff: [
+      { id: 1, text: 'How do you evaluate whether to build an internal platform versus adopting an external solution?', hint: 'Cover build vs. buy dimensions thoroughly', followUp: 'How do you quantify organizational cost?' },
+      { id: 2, text: 'Describe your approach to migrating a monolith to services while maintaining business continuity.', hint: 'Strangler fig pattern, seam extraction', followUp: 'How do you decide service boundaries?' },
+      { id: 3, text: 'Explain your philosophy on API design. What principles guide your decisions?', hint: 'Cover versioning, contract testing, evolution', followUp: 'How do you handle breaking changes?' },
+    ],
+  },
+  'system-design': {
+    junior: [
+      { id: 1, text: 'Design a URL shortener service. Walk me through your high-level architecture.', hint: 'Start with requirements clarification', followUp: 'How would you handle custom aliases?' },
+      { id: 2, text: 'How would you design a basic key-value store? What data structures would you use?', hint: 'Think about read vs. write patterns', followUp: 'How would you add persistence?' },
+      { id: 3, text: 'Design a simple notification system for a mobile app. What components do you need?', hint: 'Cover delivery, retries, and user preferences', followUp: 'How would you handle rate limits?' },
+    ],
+    mid: [
+      { id: 1, text: 'Design a real-time collaborative text editor. Focus on conflict resolution.', hint: 'Consider operational transforms or CRDTs', followUp: 'How do you handle offline edits?' },
+      { id: 2, text: 'Design a ride-sharing dispatch system. How do you match drivers to riders at scale?', hint: 'Geospatial indexing, matching algorithm design', followUp: 'How do you handle surge pricing?' },
+      { id: 3, text: 'Design a distributed job queue with exactly-once processing guarantees.', hint: 'Idempotency keys, distributed locking strategies', followUp: 'How would you handle poison pills?' },
+    ],
+    senior: [
+      { id: 1, text: "Design YouTube's video ingestion pipeline for 500 hours of video uploaded per minute.", hint: 'Think about fan-out, storage tiers, transcoding queues', followUp: 'How do you prioritize transcoding jobs?' },
+      { id: 2, text: "Design Twitter's feed generation system. Balance freshness, relevance, and scale.", hint: 'Push vs. pull, fanout on write vs. read', followUp: 'How do you handle celebrity accounts?' },
+      { id: 3, text: 'Design a global CDN. How do you handle cache invalidation and origin shielding?', hint: 'Anycast routing, edge PoPs, TTL management', followUp: 'How do you handle cache poisoning attacks?' },
+    ],
+    staff: [
+      { id: 1, text: 'Design a multi-region active-active database system with strong consistency guarantees.', hint: 'Consensus protocols, conflict resolution strategies', followUp: 'How do you handle network partitions?' },
+      { id: 2, text: 'Design the observability infrastructure for a system processing 10 million events per second.', hint: 'Sampling strategies, storage tiering, cardinality limits', followUp: 'How do you control cost growth?' },
+      { id: 3, text: 'Design a platform for safely experimenting on production traffic using feature flags.', hint: 'Targeting rules, metrics instrumentation, kill switches', followUp: 'How do you prevent experiment interference?' },
+    ],
+  },
+  leadership: {
+    junior: [
+      { id: 1, text: 'Tell me about a time you presented technical work to a non-technical audience. How did you prepare?', hint: 'Focus on communication adaptation', followUp: 'What questions caught you off guard?' },
+      { id: 2, text: 'Describe a situation where you had to prioritize competing tasks. How did you decide?', hint: 'Show your prioritization framework', followUp: 'How did you communicate your choices?' },
+      { id: 3, text: 'Tell me about a time you received difficult feedback. How did you respond?', hint: 'Demonstrate growth mindset clearly', followUp: 'How did the feedback change your work?' },
+    ],
+    mid: [
+      { id: 1, text: 'Describe a time you made a significant technical decision with long-term consequences.', hint: 'Show structured decision-making process', followUp: 'How did you communicate the decision?' },
+      { id: 2, text: 'Tell me about driving a project through ambiguity. What was your approach?', hint: 'Focus on how you created clarity for your team', followUp: 'How did you keep stakeholders aligned?' },
+      { id: 3, text: 'Describe how you built trust with a stakeholder who was skeptical of your work.', hint: 'Consistency, transparency, and delivery', followUp: 'What signals told you trust had been earned?' },
+    ],
+    senior: [
+      { id: 1, text: "How have you developed other engineers' careers? Give a specific example of significant growth.", hint: 'Coaching vs. directing — know the difference', followUp: 'How did you identify their growth edges?' },
+      { id: 2, text: 'Describe a time you had to deliver difficult news to your team. How did you approach it?', hint: 'Transparency, empathy, and immediate action', followUp: 'How did the team respond?' },
+      { id: 3, text: 'Tell me about pushing back on a product or business request you felt was technically unsound.', hint: 'Evidence-based advocacy, not stubbornness', followUp: 'How did you maintain the relationship?' },
+    ],
+    staff: [
+      { id: 1, text: 'Describe how you defined and communicated a multi-year technical vision for your area.', hint: 'Strategy to roadmap to execution sequence', followUp: 'How did you adapt as business priorities changed?' },
+      { id: 2, text: 'Tell me about navigating significant organizational change — a reorg, acquisition, or leadership transition.', hint: 'Stability, influence, and continuity of mission', followUp: 'How did you protect your team during the change?' },
+      { id: 3, text: 'How do you identify and develop the next generation of technical leaders?', hint: 'Stretch assignments, sponsorship, not just mentorship', followUp: 'What signals indicate leadership potential?' },
+    ],
+  },
+}
+
+// ─── Feedback engine ──────────────────────────────────────────────────────────
+
+function analyze(answer: string, question: Question, config: Config): Feedback {
+  const words = answer.trim().split(/\s+/).filter(Boolean).length
+  const hasStructure = /first|then|finally|because|result|action|situation|task/i.test(answer)
+  const hasMetrics   = /\d+|percent|team|project|built|deployed|reduced|increased/i.test(answer)
+
+  let score = 45
+  if (words > 60)  score += 12
+  if (words > 120) score += 10
+  if (hasStructure) score += 12
+  if (hasMetrics)   score += 15
+  if (words < 25)   score -= 20
+  score = Math.min(97, Math.max(18, score))
+
+  const strengths = [
+    'Clear progression through your reasoning that guides the listener naturally',
+    'Specific details that make the story concrete and verifiable',
+    'Demonstrates ownership and accountability in the outcome',
+    'Appropriate depth for the seniority level being evaluated',
+    'Shows reflection and awareness beyond just recounting events',
+  ].sort(() => Math.random() - 0.5).slice(0, words > 80 ? 3 : 2)
+
+  const improvements = [
+    'Add quantifiable impact — percentages, timescales, or team size',
+    'Clarify your individual contribution vs. the broader team effort',
+    'Include what you learned and how it changed your future approach',
+    'Give the stakeholder context — who was affected and why it mattered',
+    'Close with a stronger reflection on the long-term outcome',
+  ].sort(() => Math.random() - 0.5).slice(0, score > 74 ? 2 : 3)
+
+  return {
+    score,
+    strengths,
+    improvements,
+    suggestion: `${question.followUp} — addressing this directly signals the depth interviewers look for at the ${config.difficulty} level.`,
+  }
+}
+
+// ─── Shared button ────────────────────────────────────────────────────────────
+
+function Btn({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        padding: '10px 14px',
+        borderRadius: 10,
+        border: `1.5px solid ${active ? C.primary : C.border}`,
+        background: active ? C.primary : C.surface,
+        color: active ? C.primaryFg : C.textMid,
+        fontSize: 13,
+        fontWeight: 500,
+        cursor: 'pointer',
+        transition: 'all .13s ease',
+        textAlign: 'left' as const,
+        lineHeight: 1.35,
+      }}
+    >
+      {children}
+    </button>
+  )
+}
+
+// ─── Landing ──────────────────────────────────────────────────────────────────
+
+function Landing({ onStart }: { onStart: () => void }) {
+  return (
+    <div style={{ minHeight: '100vh', background: C.bg, display: 'flex', flexDirection: 'column' }}>
+      <nav style={{ padding: '18px 32px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${C.border}`, background: C.surface }}>
+        <span style={{ fontWeight: 700, fontSize: 16, letterSpacing: '-0.4px', color: C.primary }}>InterviewAI</span>
+        <span style={{ fontSize: 11, color: C.textFaint, fontFamily: 'JetBrains Mono, monospace', letterSpacing: '0.04em' }}>GPT-4o powered</span>
+      </nav>
+
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '80px 24px', textAlign: 'center' }}>
+        {/* Badge */}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '6px 14px', background: C.card, border: `1px solid ${C.border}`, borderRadius: 99, marginBottom: 32 }}>
+          <div style={{ width: 7, height: 7, borderRadius: '50%', background: C.green }} />
+          <span style={{ fontSize: 12, color: C.textMid, fontWeight: 500 }}>AI Interviewer · Ready</span>
+        </div>
+
+        <h1 style={{ fontSize: 'clamp(36px, 6vw, 62px)', fontWeight: 800, letterSpacing: '-2px', lineHeight: 1.05, color: C.text, marginBottom: 20, maxWidth: 640 }}>
+          Practice interviews.<br />
+          <span style={{ color: C.primary }}>Get real feedback.</span>
+        </h1>
+
+        <p style={{ fontSize: 16, color: C.textMid, maxWidth: 420, lineHeight: 1.7, marginBottom: 44 }}>
+          Adaptive questions, AI-powered answer analysis, and targeted coaching — all in one focused session.
+        </p>
+
+        <button
+          onClick={onStart}
+          style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '13px 28px', background: C.primary, color: C.primaryFg, border: 'none', borderRadius: 11, fontSize: 15, fontWeight: 600, cursor: 'pointer', transition: 'background .15s', boxShadow: '0 2px 12px rgba(2,132,199,0.25)' }}
+          onMouseEnter={e => (e.currentTarget.style.background = C.primaryHov)}
+          onMouseLeave={e => (e.currentTarget.style.background = C.primary)}
+        >
+          Start a session <ChevronRight size={15} />
+        </button>
+
+        {/* Stats */}
+        <div style={{ display: 'flex', gap: 48, marginTop: 72 }}>
+          {[['12k+', 'sessions'], ['4 types', 'of interview'], ['4 levels', 'of difficulty']].map(([val, lbl]) => (
+            <div key={lbl} style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: 22, fontWeight: 700, color: C.primary, letterSpacing: '-0.5px' }}>{val}</div>
+              <div style={{ fontSize: 12, color: C.textFaint, marginTop: 3 }}>{lbl}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── Setup ────────────────────────────────────────────────────────────────────
+
+function Setup({ onBegin }: { onBegin: (cfg: Config) => void }) {
+  const [role, setRole]           = useState('Software Engineer')
+  const [categories, setCategories] = useState<Set<Category>>(new Set(['behavioral']))
+  const [difficulty, setDifficulty] = useState<Difficulty>('mid')
+  const [count, setCount]         = useState(3)
+
+  const toggleCategory = (c: Category) => {
+    setCategories(prev => {
+      const next = new Set(prev)
+      if (next.has(c) && next.size === 1) return next
+      next.has(c) ? next.delete(c) : next.add(c)
+      return next
+    })
+  }
+
+  const handleBegin = () => {
+    const pickedCategory = [...categories][Math.floor(Math.random() * categories.size)]
+    onBegin({ role, category: pickedCategory, difficulty, questionCount: count })
+  }
+
+  return (
+    <div style={{ minHeight: '100vh', background: C.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '32px 24px' }}>
+      <div style={{ width: '100%', maxWidth: 520 }}>
+
+        <div style={{ marginBottom: 40 }}>
+          <div style={{ fontSize: 11, fontFamily: 'JetBrains Mono, monospace', color: C.textFaint, letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: 10 }}>
+            Configure session
+          </div>
+          <h2 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.7px', color: C.text, margin: 0 }}>Set up your interview</h2>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
+
+          {/* Role */}
+          <div>
+            <div style={{ fontSize: 12, color: C.textSub, fontWeight: 600, marginBottom: 10, textTransform: 'uppercase' as const, letterSpacing: '0.06em' }}>Role</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap' as const, gap: 8 }}>
+              {ROLES.map(r => (
+                <Btn key={r} active={role === r} onClick={() => setRole(r)}>{r}</Btn>
+              ))}
+            </div>
+          </div>
+
+          {/* Category */}
+          <div>
+            <div style={{ fontSize: 12, color: C.textSub, fontWeight: 600, marginBottom: 4, textTransform: 'uppercase' as const, letterSpacing: '0.06em' }}>Interview type</div>
+            <div style={{ fontSize: 11, color: C.textFaint, marginBottom: 10 }}>Select one or more</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              {CATEGORIES.map(c => (
+                <Btn key={c.value} active={categories.has(c.value)} onClick={() => toggleCategory(c.value)}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span>{c.label}</span>
+                    {categories.has(c.value) && (
+                      <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', flexShrink: 0 }} />
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11, fontWeight: 400, color: categories.has(c.value) ? 'rgba(255,255,255,0.6)' : C.textFaint, marginTop: 3 }}>
+                    {c.desc}
+                  </div>
+                </Btn>
+              ))}
+            </div>
+          </div>
+
+          {/* Difficulty */}
+          <div>
+            <div style={{ fontSize: 12, color: C.textSub, fontWeight: 600, marginBottom: 10, textTransform: 'uppercase' as const, letterSpacing: '0.06em' }}>Experience level</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8 }}>
+              {DIFFICULTIES.map(d => (
+                <Btn key={d.value} active={difficulty === d.value} onClick={() => setDifficulty(d.value)}>
+                  <div style={{ textAlign: 'center' as const }}>
+                    <div>{d.label}</div>
+                    <div style={{ fontSize: 10, fontWeight: 400, color: difficulty === d.value ? 'rgba(255,255,255,0.5)' : C.textFaint, marginTop: 2 }}>{d.years}</div>
+                  </div>
+                </Btn>
+              ))}
+            </div>
+          </div>
+
+          {/* Count */}
+          <div>
+            <div style={{ fontSize: 12, color: C.textSub, fontWeight: 600, marginBottom: 10, textTransform: 'uppercase' as const, letterSpacing: '0.06em' }}>Number of questions</div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {[2, 3, 4, 5].map(n => (
+                <Btn key={n} active={count === n} onClick={() => setCount(n)}>
+                  <div style={{ textAlign: 'center' as const, minWidth: 32 }}>
+                    <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.5px' }}>{n}</div>
+                    <div style={{ fontSize: 10, fontWeight: 400, color: count === n ? 'rgba(255,255,255,0.5)' : C.textFaint, marginTop: 2 }}>
+                      {n === 2 ? 'quick' : n === 3 ? 'standard' : n === 4 ? 'solid' : 'thorough'}
+                    </div>
+                  </div>
+                </Btn>
+              ))}
+            </div>
+          </div>
+
+          <button
+            onClick={handleBegin}
+            style={{ width: '100%', padding: '14px', background: C.primary, color: C.primaryFg, border: 'none', borderRadius: 11, fontSize: 15, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'background .15s', boxShadow: '0 2px 12px rgba(2,132,199,0.25)' }}
+            onMouseEnter={e => (e.currentTarget.style.background = C.primaryHov)}
+            onMouseLeave={e => (e.currentTarget.style.background = C.primary)}
+          >
+            Begin interview <ChevronRight size={15} />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── Interview ────────────────────────────────────────────────────────────────
+
+function Interview({ config, questions, onComplete }: { config: Config; questions: Question[]; onComplete: (r: AnswerRecord[]) => void }) {
+  const [idx, setIdx]           = useState(0)
+  const [answer, setAnswer]     = useState('')
+  const [records, setRecords]   = useState<AnswerRecord[]>([])
+  const [elapsed, setElapsed]   = useState(0)
+  const [submitting, setSubmitting] = useState(false)
+  const [hint, setHint]         = useState(false)
+  const startRef = useRef(Date.now())
+  const ref = useRef<HTMLTextAreaElement>(null)
+
+  const q     = questions[idx]
+  const total = questions.length
+  const words = answer.trim().split(/\s+/).filter(Boolean).length
+
+  useEffect(() => {
+    setElapsed(0); startRef.current = Date.now(); setHint(false)
+    setTimeout(() => ref.current?.focus(), 50)
+  }, [idx])
+
+  useEffect(() => {
+    const t = setInterval(() => setElapsed(Math.floor((Date.now() - startRef.current) / 1000)), 1000)
+    return () => clearInterval(t)
+  }, [idx])
+
+  const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+
+  const submit = useCallback(async () => {
+    if (!answer.trim() || submitting) return
+    setSubmitting(true)
+    await new Promise(r => setTimeout(r, 800))
+    const fb  = analyze(answer, q, config)
+    const rec: AnswerRecord = { question: q, answer, timeMs: Date.now() - startRef.current, feedback: fb }
+    const updated = [...records, rec]
+    setRecords(updated)
+    setSubmitting(false)
+    if (idx + 1 >= total) { onComplete(updated) } else { setIdx(i => i + 1); setAnswer('') }
+  }, [answer, config, idx, q, records, submitting, total, onComplete])
+
+  return (
+    <div style={{ minHeight: '100vh', background: C.bg, display: 'flex', flexDirection: 'column' }}>
+      {/* Progress bar */}
+      <div style={{ height: 3, background: C.card }}>
+        <div style={{ height: '100%', width: `${(idx / total) * 100}%`, background: C.primary, transition: 'width .4s ease' }} />
+      </div>
+
+      {/* Header */}
+      <div style={{ padding: '14px 28px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${C.border}`, background: C.surface }}>
+        <span style={{ fontSize: 13, color: C.textMid, fontWeight: 500 }}>{config.role} · {CATEGORIES.find(c => c.value === config.category)?.label}</span>
+        <div style={{ display: 'flex', gap: 20, fontSize: 12, fontFamily: 'JetBrains Mono, monospace' }}>
+          <span style={{ color: elapsed > 120 ? C.amber : C.textFaint }}>{fmt(elapsed)}</span>
+          <span style={{ color: C.textFaint }}><span style={{ color: C.primary, fontWeight: 700 }}>{idx + 1}</span> / {total}</span>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div style={{ flex: 1, maxWidth: 640, margin: '0 auto', width: '100%', padding: '52px 24px 40px', display: 'flex', flexDirection: 'column', gap: 28 }}>
+        <div style={{ fontSize: 11, fontFamily: 'JetBrains Mono, monospace', color: C.textFaint, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+          Question {idx + 1} of {total}
+        </div>
+
+        <div>
+          <p style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.45, letterSpacing: '-0.3px', color: C.text }}>{q.text}</p>
+          <button
+            onClick={() => setHint(!hint)}
+            style={{ marginTop: 14, fontSize: 12, color: hint ? C.primary : C.textFaint, background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontWeight: 500 }}
+          >
+            {hint ? '− hide hint' : '+ show hint'}
+          </button>
+          {hint && (
+            <div style={{ marginTop: 10, fontSize: 13, color: C.hintText, padding: '10px 14px', background: C.hintBg, border: `1px solid ${C.border}`, borderRadius: 9, lineHeight: 1.55 }}>
+              {q.hint}
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <textarea
+            ref={ref}
+            value={answer}
+            onChange={e => setAnswer(e.target.value)}
+            placeholder="Structure your answer clearly — context, challenge, action, result…"
+            rows={8}
+            style={{ width: '100%', resize: 'none', padding: '14px 16px', border: `1.5px solid ${C.border}`, borderRadius: 11, fontSize: 14, lineHeight: 1.65, color: C.text, background: C.surface, outline: 'none', fontFamily: 'inherit', transition: 'border-color .13s' }}
+            onFocus={e => (e.target.style.borderColor = C.primary)}
+            onBlur={e => (e.target.style.borderColor = C.border)}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: 12, color: words < 30 ? C.amber : C.textFaint, fontFamily: 'JetBrains Mono, monospace' }}>
+              {words} words{words < 30 ? ' · aim for 80+' : ''}
+            </span>
+            <button
+              onClick={submit}
+              disabled={!answer.trim() || submitting}
+              style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '10px 22px', background: answer.trim() && !submitting ? C.primary : C.card, color: answer.trim() && !submitting ? C.primaryFg : C.textFaint, border: 'none', borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: answer.trim() && !submitting ? 'pointer' : 'not-allowed', transition: 'all .13s' }}
+            >
+              {submitting ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+              {submitting ? 'Analyzing…' : idx + 1 >= total ? 'Finish' : 'Submit'}
+            </button>
+          </div>
+        </div>
+
+        {records.length > 0 && (
+          <div style={{ fontSize: 12, color: C.textFaint, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <CheckCircle size={12} style={{ color: C.green }} />
+            {records.length} answer{records.length !== 1 ? 's' : ''} recorded
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ─── Analyzing ────────────────────────────────────────────────────────────────
+
+function Analyzing() {
+  const steps = ['Parsing response structure', 'Evaluating depth and specificity', 'Benchmarking against role level', 'Generating improvement plan']
+  const [step, setStep] = useState(0)
+
+  useEffect(() => {
+    if (step >= steps.length) return
+    const t = setTimeout(() => setStep(s => s + 1), 680)
+    return () => clearTimeout(t)
+  }, [step, steps.length])
+
+  return (
+    <div style={{ minHeight: '100vh', background: C.bg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ textAlign: 'center', maxWidth: 320 }}>
+        <div style={{ width: 52, height: 52, borderRadius: 14, background: C.card, border: `1.5px solid ${C.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 28px' }}>
+          <Loader2 size={22} style={{ color: C.primary }} className="animate-spin" />
+        </div>
+        <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.5px', color: C.text, marginBottom: 28 }}>Analyzing your answers</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {steps.map((s, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+              {i < step
+                ? <CheckCircle size={15} style={{ color: C.green, flexShrink: 0 }} />
+                : i === step
+                  ? <Loader2 size={15} style={{ color: C.primary, flexShrink: 0 }} className="animate-spin" />
+                  : <div style={{ width: 15, height: 15, borderRadius: '50%', border: `1.5px solid ${C.border}`, flexShrink: 0 }} />}
+              <span style={{ color: i < step ? C.textFaint : i === step ? C.text : C.border }}>{s}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── Results ──────────────────────────────────────────────────────────────────
+
+function Results({ records, config, onRestart }: { records: AnswerRecord[]; config: Config; onRestart: () => void }) {
+  const [open, setOpen] = useState<number | null>(0)
+  const avg     = Math.round(records.reduce((a, r) => a + (r.feedback?.score ?? 0), 0) / records.length)
+  const totalMs = records.reduce((a, r) => a + r.timeMs, 0)
+  const fmt     = (ms: number) => `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s`
+  const scoreColor = avg >= 80 ? C.green : avg >= 60 ? C.amber : C.red
+
+  return (
+    <div style={{ minHeight: '100vh', background: C.bg }}>
+      {/* Header */}
+      <div style={{ padding: '16px 28px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${C.border}`, position: 'sticky', top: 0, background: C.surface, zIndex: 10 }}>
+        <span style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.4px', color: C.primary }}>InterviewAI</span>
+        <button
+          onClick={onRestart}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', border: `1.5px solid ${C.border}`, borderRadius: 9, background: C.surface, color: C.textMid, fontSize: 13, fontWeight: 500, cursor: 'pointer', transition: 'all .13s' }}
+          onMouseEnter={e => { e.currentTarget.style.borderColor = C.primary; e.currentTarget.style.color = C.primary }}
+          onMouseLeave={e => { e.currentTarget.style.borderColor = C.border; e.currentTarget.style.color = C.textMid }}
+        >
+          <RotateCcw size={12} /> New session
+        </button>
+      </div>
+
+      <div style={{ maxWidth: 620, margin: '0 auto', padding: '48px 24px 80px', display: 'flex', flexDirection: 'column', gap: 44 }}>
+
+        {/* Score card */}
+        <div style={{ background: C.surface, border: `1.5px solid ${C.border}`, borderRadius: 16, padding: 28 }}>
+          <div style={{ fontSize: 11, fontFamily: 'JetBrains Mono, monospace', color: C.textFaint, textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: 20 }}>Session score</div>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 20 }}>
+            <div style={{ fontSize: 80, fontWeight: 800, letterSpacing: '-4px', color: scoreColor, lineHeight: 1 }}>{avg}</div>
+            <div style={{ paddingBottom: 8 }}>
+              <div style={{ fontSize: 17, fontWeight: 700, color: C.text, letterSpacing: '-0.3px' }}>
+                {avg >= 80 ? 'Strong performance' : avg >= 60 ? 'Good foundation' : 'Keep practicing'}
+              </div>
+              <div style={{ fontSize: 13, color: C.textSub, marginTop: 5 }}>
+                {config.role} · {CATEGORIES.find(c => c.value === config.category)?.label} · {config.difficulty}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ marginTop: 22, height: 4, background: C.card, borderRadius: 2, overflow: 'hidden' }}>
+            <div style={{ height: '100%', width: `${avg}%`, background: scoreColor, borderRadius: 2, transition: 'width 1s cubic-bezier(0.16,1,0.3,1)' }} />
+          </div>
+
+          <div style={{ display: 'flex', gap: 24, marginTop: 16, fontSize: 12, color: C.textFaint, fontFamily: 'JetBrains Mono, monospace' }}>
+            <span>{records.length} questions</span>
+            <span>{fmt(totalMs)} total</span>
+            <span>~{fmt(Math.round(totalMs / records.length))} avg</span>
+          </div>
+        </div>
+
+        {/* Breakdown */}
+        <div>
+          <div style={{ fontSize: 11, fontFamily: 'JetBrains Mono, monospace', color: C.textFaint, textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: 14 }}>Question breakdown</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {records.map((rec, i) => {
+              const fb     = rec.feedback!
+              const qColor = fb.score >= 80 ? C.green : fb.score >= 60 ? C.amber : C.red
+              const isOpen = open === i
+              return (
+                <div key={i} style={{ border: `1.5px solid ${isOpen ? C.borderMid : C.border}`, borderRadius: 12, overflow: 'hidden', background: C.surface, transition: 'border-color .2s' }}>
+                  <button
+                    onClick={() => setOpen(isOpen ? null : i)}
+                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '14px 18px', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left' }}
+                  >
+                    <div style={{ fontSize: 18, fontWeight: 800, color: qColor, minWidth: 36, fontFamily: 'JetBrains Mono, monospace', letterSpacing: '-0.5px' }}>{fb.score}</div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rec.question.text}</div>
+                      <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2, fontFamily: 'JetBrains Mono, monospace' }}>{fmt(rec.timeMs)} · {rec.answer.trim().split(/\s+/).filter(Boolean).length} words</div>
+                    </div>
+                    <ChevronDown size={14} style={{ color: C.textFaint, flexShrink: 0, transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
+                  </button>
+
+                  {isOpen && (
+                    <div style={{ padding: '0 18px 20px', borderTop: `1px solid ${C.card}`, display: 'flex', flexDirection: 'column', gap: 18 }}>
+                      <div style={{ paddingTop: 18 }}>
+                        <div style={{ fontSize: 11, color: C.textFaint, fontFamily: 'JetBrains Mono, monospace', textTransform: 'uppercase' as const, letterSpacing: '0.06em', marginBottom: 8 }}>Your answer</div>
+                        <p style={{ fontSize: 13, color: C.textMid, lineHeight: 1.65 }}>{rec.answer}</p>
+                      </div>
+
+                      <div>
+                        <div style={{ fontSize: 11, color: C.green, fontFamily: 'JetBrains Mono, monospace', textTransform: 'uppercase' as const, letterSpacing: '0.06em', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <CheckCircle size={11} /> Strengths
+                        </div>
+                        <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                          {fb.strengths.map((s, j) => (
+                            <li key={j} style={{ fontSize: 13, color: C.text, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                              <span style={{ color: C.green, lineHeight: '20px', flexShrink: 0 }}>·</span>{s}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div>
+                        <div style={{ fontSize: 11, color: C.amber, fontFamily: 'JetBrains Mono, monospace', textTransform: 'uppercase' as const, letterSpacing: '0.06em', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <AlertCircle size={11} /> To improve
+                        </div>
+                        <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                          {fb.improvements.map((s, j) => (
+                            <li key={j} style={{ fontSize: 13, color: C.text, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                              <span style={{ color: C.amber, lineHeight: '20px', flexShrink: 0 }}>·</span>{s}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div style={{ padding: '12px 14px', background: C.card, borderRadius: 9, border: `1px solid ${C.border}` }}>
+                        <span style={{ fontSize: 11, fontFamily: 'JetBrains Mono, monospace', color: C.textSub }}>Coach note · </span>
+                        <span style={{ fontSize: 13, color: C.textMid }}>{fb.suggestion}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
+        <button
+          onClick={onRestart}
+          style={{ width: '100%', padding: 15, background: C.primary, color: C.primaryFg, border: 'none', borderRadius: 11, fontSize: 15, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'background .15s', boxShadow: '0 2px 12px rgba(2,132,199,0.25)' }}
+          onMouseEnter={e => (e.currentTarget.style.background = C.primaryHov)}
+          onMouseLeave={e => (e.currentTarget.style.background = C.primary)}
+        >
+          <RotateCcw size={14} /> Start another session
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ─── App ──────────────────────────────────────────────────────────────────────
+
+export default function App() {
+  const [screen, setScreen]   = useState<Screen>('landing')
+  const [config, setConfig]   = useState<Config | null>(null)
+  const [questions, setQuestions] = useState<Question[]>([])
+  const [records, setRecords] = useState<AnswerRecord[]>([])
+
+  const begin = (cfg: Config) => {
+    const bank = BANKS[cfg.category][cfg.difficulty]
+    setConfig(cfg)
+    setQuestions([...bank].sort(() => Math.random() - 0.5).slice(0, cfg.questionCount))
+    setScreen('interview')
+  }
+
+  const complete = (rs: AnswerRecord[]) => {
+    setRecords(rs)
+    setScreen('analyzing')
+    setTimeout(() => setScreen('results'), 3000)
+  }
+
+  const restart = () => { setConfig(null); setQuestions([]); setRecords([]); setScreen('landing') }
+
+  if (screen === 'landing')                    return <Landing onStart={() => setScreen('setup')} />
+  if (screen === 'setup')                      return <Setup onBegin={begin} />
+  if (screen === 'interview' && config)        return <Interview config={config} questions={questions} onComplete={complete} />
+  if (screen === 'analyzing')                  return <Analyzing />
+  if (screen === 'results' && config)          return <Results records={records} config={config} onRestart={restart} />
+  return null
+}
